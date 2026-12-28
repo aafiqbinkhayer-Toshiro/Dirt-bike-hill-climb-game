@@ -40,6 +40,7 @@ jobs:
           config/name="Dirt Rush"
           run/main_scene="res://main.tscn"
           config/icon="res://icon.svg"
+          config/quit_on_go_back=false
           [audio]
           general/text_to_speech=true
           [display]
@@ -50,7 +51,7 @@ jobs:
           window/handheld/orientation=4
           [physics]
           common/physics_ticks_per_second=120
-          common/physics_interpolation=true
+          common/physics_interpolation=false
           [rendering]
           renderer/rendering_method="gl_compatibility"
           renderer/rendering_method.mobile="gl_compatibility"
@@ -98,7 +99,7 @@ jobs:
             sounds = {"coin":player(wave(1300.0,0.08,false),-12),"fuel":player(wave(440.0,0.3,false),-8),"hit":player(wave(80.0,0.25,false),-4),"low":player(wave(880.0,0.2,false),-10)}
             engine.stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
             wind.stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
-            info.position = Vector2(20,12); info.add_theme_font_size_override("font_size",28); hud.add_child(info)
+            info.position = Vector2(20,110); info.add_theme_font_size_override("font_size",28); hud.add_child(info)
             menu.add_child(box); box.position = Vector2(40,20)
             get_window().size_changed.connect(layout)
             apply_res(); show_menu("")
@@ -138,18 +139,38 @@ jobs:
 
           func layout():
             for n in hud.get_children():
-              if n is TouchScreenButton:
+              if n is ColorRect:
                 var p = n.get_meta("at")
                 var v = get_viewport().get_visible_rect().size
                 n.position = Vector2(p.x if p.x >= 0 else v.x + p.x, v.y + p.y)
 
           func touch(text, action, at):
-            var b = TouchScreenButton.new()
-            var img = Image.create(150,120,false,Image.FORMAT_RGBA8); img.fill(Color(0,0,0,0.45))
-            b.texture_normal = ImageTexture.create_from_image(img)
-            b.action = action; b.set_meta("at", at)
+            var b = ColorRect.new()
+            b.size = Vector2(150,120); b.color = Color({"gas":"22c55e","brake":"ef4444","nitro":"06b6d4"}.get(action,"f97316"), 0.45); b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+            b.set_meta("at", at); b.set_meta("action", action)
             var l = Label.new(); l.text = text; l.position = Vector2(25,35); l.add_theme_font_size_override("font_size",34)
             b.add_child(l); hud.add_child(b)
+
+          var fingers = {}
+
+          func _input(e):
+            if e is InputEventScreenTouch:
+              if e.pressed: fingers[e.index] = e.position
+              else: fingers.erase(e.index)
+            elif e is InputEventScreenDrag:
+              fingers[e.index] = e.position
+            else:
+              return
+            if not run: return
+            for n in hud.get_children():
+              if n is ColorRect:
+                var down = false
+                for p in fingers.values():
+                  if n.get_global_rect().has_point(p): down = true
+                var a = n.get_meta("action")
+                if down: Input.action_press(a)
+                else: Input.action_release(a)
+                n.color.a = 0.75 if down else 0.45
 
           func ground(x):
             var k = clamp((x - 400.0) / 1400.0, 0.0, 1.0) * min(1.0, 0.55 + x / 80000.0)
@@ -159,6 +180,7 @@ jobs:
             if bike: bike.queue_free()
             for n in hud.get_children():
               if n != info: n.free()
+            var gz = Control.new(); gz.set_meta("gauge",true); gz.mouse_filter = Control.MOUSE_FILTER_IGNORE; gz.draw.connect(draw_hud.bind(gz)); hud.add_child(gz)
             touch("LEAN <","left",Vector2(20,-140)); touch("LEAN >","right",Vector2(190,-140))
             touch("BRAKE","brake",Vector2(-340,-140)); touch("GAS","gas",Vector2(-170,-140))
             touch("N2O","nitro",Vector2(-170,-280)); layout()
@@ -174,7 +196,7 @@ jobs:
             bike.add_child(dust)
             fuel = 100.0; hp = 100.0; nitro = 100.0; got = 0; air = 0.0; fall = 0.0; items = []; next_fuel = 4000.0; next_coin = 900.0
             menu.visible = false; hud.visible = true; run = true
-            cam.position = bike.position; cam.reset_physics_interpolation()
+            cam.position = bike.position; cam.make_current()
             if s.amb: wind.play()
             if s.sfx: engine.play()
 
@@ -212,7 +234,8 @@ jobs:
                 T += B[2] * (1.0 + s.up[0]*0.08) * (1.5 if boost else 1.0)
               if brake: T -= clamp(v.dot(t)*4.0, -650.0, 650.0)
               T = clamp(T, -N*2.5-300, N*2.5+300)
-              bike.apply_force(n*N + t*T, r)
+              bike.apply_force(n*N, r)
+              bike.apply_force(t*T, r*0.4)
               if side < 0: spin += v.dot(t) * dt / 30.0
             if on and air > 0.25 and fall > 650: hurt((fall-600) / (15.0 + s.up[2]*4))
             if not run: return
@@ -252,51 +275,130 @@ jobs:
           func _process(dt):
             if not bike: return
             var v = get_viewport().get_visible_rect().size
-            cam.position = bike.get_global_transform_interpolated().origin + Vector2(v.x*0.22 + bike.linear_velocity.x*0.1, -60)
-            info.text = "FUEL %d%%   HP %d   N2O %d   %d m   coins %d   %d fps%s" % [fuel, max(hp,0), nitro, bike.position.x/80, got, Engine.get_frames_per_second(), "   LOW FUEL!" if fuel < 25 else ""]
-            queue_redraw(); bike.queue_redraw()
+            cam.position = bike.global_position + Vector2(v.x*0.22 + bike.linear_velocity.x*0.1, -60)
+            info.text = "%d m   coins %d   %d fps%s" % [bike.position.x/80, got, Engine.get_frames_per_second(), ("   LOW FUEL!" if fuel < 25 else "") + "   speed %d%s" % [bike.linear_velocity.x, "  [GAS]" if Input.is_action_pressed("gas") else ""]]
+            cam.force_update_scroll(); queue_redraw(); bike.queue_redraw()
+            for n in hud.get_children():
+              if n.has_meta("gauge"): n.queue_redraw()
+
+          func poly(ci, pts, col):
+            ci.draw_colored_polygon(PackedVector2Array(pts), Color(col))
 
           func _draw():
             var v = get_viewport().get_visible_rect().size
             var o = cam.position - v/2
-            draw_rect(Rect2(o - v, v*3), Color("f4a259"))
-            draw_circle(o + Vector2(v.x*0.75, v.y*0.2), 60, Color("ffe08a"))
-            for layer in [[0.2,0.55,"a8577e"],[0.45,0.68,"6d3b5e"]]:
-              var far = PackedVector2Array()
-              for i in range(0, int(v.x)+80, 40):
-                far.append(o + Vector2(i, v.y*layer[1] + 70*sin((i+o.x*layer[0])*0.006)))
-              far.append(o + v + Vector2(80,200)); far.append(o + Vector2(0,v.y+200))
-              draw_colored_polygon(far, Color(layer[2]))
-            var top = PackedVector2Array()
+            draw_polygon(PackedVector2Array([o, o+Vector2(v.x,0), o+v, o+Vector2(0,v.y)]), PackedColorArray([Color("2b1055"),Color("2b1055"),Color("ff9a5a"),Color("ff9a5a")]))
+            var sun = o + Vector2(v.x*0.72, v.y*0.3)
+            for k in 4: draw_circle(sun, 120-k*22, Color(1,0.85,0.4,0.12+k*0.08))
+            draw_circle(sun, 48, Color("fff1a8"))
+            for i in 5:
+              var c = o + Vector2(fposmod(i*330.0 - o.x*0.08, v.x+300)-150, 70+(i%3)*55)
+              for k in 4: draw_circle(c+Vector2(k*34, -18 if k%2 else 0), 26, Color(1,0.8,0.85,0.55))
+            for layer in [[0.1,0.5,150.0,"6b3074"],[0.25,0.65,100.0,"8f3b6b"],[0.5,0.76,60.0,"4a2545"]]:
+              var step = 80.0
+              var shift = fmod(o.x*layer[0], step)
+              var first = floor(o.x*layer[0]/step)
+              for i in int(v.x/step)+3:
+                var y1 = v.y*layer[1] - layer[2]*absf(sin((first+i)*1.7))
+                var y2 = v.y*layer[1] - layer[2]*absf(sin((first+i+1)*1.7))
+                var px = i*step - shift
+                poly(self, [o+Vector2(px,y1), o+Vector2(px+step,y2), o+Vector2(px+step,v.y+300), o+Vector2(px,v.y+300)], layer[3])
+            for i in range(int(floor(o.x/330.0))-1, int((o.x+v.x)/330.0)+2):
+              var wx = i*330.0 + absi(i*97)%150
+              var g = Vector2(wx, ground(wx)+6)
+              if posmod(i,3) == 0:
+                draw_line(g, g+Vector2(0,-50), Color("3b2416"), 12)
+                for k in 3: poly(self, [g+Vector2(-48+k*9,-35-k*35), g+Vector2(48-k*9,-35-k*35), g+Vector2(0,-95-k*35)], "1f6f4a")
+              elif posmod(i,3) == 1:
+                poly(self, [g+Vector2(-40,0), g+Vector2(-24,-30), g+Vector2(10,-38), g+Vector2(38,0)], "8d7b74")
+              else:
+                draw_line(g, g+Vector2(0,-95), Color("2f8f4e"), 18)
+                draw_polyline(PackedVector2Array([g+Vector2(0,-40), g+Vector2(-28,-45), g+Vector2(-28,-75)]), Color("2f8f4e"), 11)
             var x = floor(o.x/20.0)*20.0
             while x < o.x + v.x + 40:
-              top.append(Vector2(x, ground(x))); x += 20
-            for i in top.size()-1:
-              draw_colored_polygon(PackedVector2Array([top[i], top[i+1], Vector2(top[i+1].x, o.y+v.y+900), Vector2(top[i].x, o.y+v.y+900)]), Color("5a3420"))
-            draw_polyline(top, Color("d9903d"), 14)
+              var p = Vector2(x, ground(x))
+              var q = Vector2(x+20, ground(x+20))
+              var low = o.y+v.y+300
+              poly(self, [p, q, Vector2(q.x,low), Vector2(p.x,low)], "7a4324")
+              poly(self, [p+Vector2(0,55), q+Vector2(0,55), Vector2(q.x,low), Vector2(p.x,low)], "4e2a1a")
+              draw_line(p, q, Color("d98e3a"), 18)
+              draw_line(p+Vector2(0,-9), q+Vector2(0,-9), Color("8bd13f"), 6)
+              var h = absi(int(x/20.0)*73)
+              draw_circle(p+Vector2(h%20, 30+h%110), 3+h%6, Color("b9774a"))
+              if h%5 == 0: draw_line(p+Vector2(0,-9), p+Vector2(-6,-22), Color("8bd13f"), 3)
+              x += 20
             for it in items:
+              var c = it[0]
               if it[1]:
-                draw_rect(Rect2(it[0]-Vector2(22,28), Vector2(44,56)), Color("e53935"))
-                draw_string(ThemeDB.fallback_font, it[0]+Vector2(-18,8), "FUEL", HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
+                draw_circle(c, 42, Color(1,0.3,0.2,0.3))
+                draw_rect(Rect2(c-Vector2(22,26), Vector2(44,56)), Color("e53935"))
+                draw_rect(Rect2(c-Vector2(16,36), Vector2(18,10)), Color("b71c1c"))
+                draw_line(c-Vector2(14,16), c+Vector2(14,20), Color.WHITE, 5)
+                draw_line(c+Vector2(14,-16), c+Vector2(-14,20), Color.WHITE, 5)
               else:
-                draw_circle(it[0], 18, Color("ffd21f"))
+                var wdt = 4.0 + 14.0*absf(sin(Time.get_ticks_msec()*0.005 + c.x))
+                draw_set_transform(c, 0, Vector2(wdt/18.0, 1))
+                draw_circle(Vector2.ZERO, 19, Color("b8860b")); draw_circle(Vector2.ZERO, 14, Color("ffd93d"))
+                draw_set_transform(Vector2.ZERO)
 
           func draw_bike():
-            var col = Color(BIKES[s.bike][4])
-            for x in [-64.0, 64.0]:
-              var c = Vector2(x,32)
-              bike.draw_circle(c, 30, Color("111111")); bike.draw_circle(c, 18, Color("aaaaaa"))
-              bike.draw_line(c - Vector2.from_angle(spin)*18, c + Vector2.from_angle(spin)*18, Color("222222"), 4)
-            bike.draw_line(Vector2(64,32), Vector2(38,-30), Color("cccccc"), 8)
-            bike.draw_polyline(PackedVector2Array([Vector2(-64,32),Vector2(-8,16),Vector2(30,10)]), Color("777777"), 10)
-            bike.draw_polyline(PackedVector2Array([Vector2(-56,-12),Vector2(-14,-4),Vector2(34,-14)]), col, 22)
-            bike.draw_polyline(PackedVector2Array([Vector2(-24,-26),Vector2(12,-12),Vector2(4,18)]), Color("263238"), 14)
-            bike.draw_polyline(PackedVector2Array([Vector2(-24,-32),Vector2(2,-66),Vector2(36,-32)]), Color("eeeeee"), 14)
-            bike.draw_circle(Vector2(8,-78), 18, col)
+            var col = BIKES[s.bike][4]
+            var dark = Color(col).darkened(0.4).to_html(false)
+            for wx in [-64.0, 64.0]:
+              var c = Vector2(wx,32)
+              for k in 18:
+                var d = Vector2.from_angle(spin + k*TAU/18)
+                bike.draw_line(c+d*24, c+d*32, Color("0d0d0d"), 6)
+              bike.draw_arc(c, 24, 0, TAU, 32, Color("1a1a1a"), 9)
+              bike.draw_arc(c, 18, 0, TAU, 32, Color("d4d4d8"), 3)
+              for k in 8: bike.draw_line(c, c+Vector2.from_angle(spin+k*TAU/8)*18, Color("9ca3af"), 1.5)
+              bike.draw_circle(c, 6, Color("fbbf24"))
+            bike.draw_line(Vector2(-64,32), Vector2(-10,12), Color("9ca3af"), 9)
+            bike.draw_line(Vector2(64,32), Vector2(36,-34), Color("e5e7eb"), 7)
+            bike.draw_line(Vector2(52,3), Vector2(36,-34), Color("d97706"), 11)
+            bike.draw_line(Vector2(-30,14), Vector2(-20,-12), Color("facc15"), 7)
+            poly(bike, [Vector2(-20,-4), Vector2(24,-6), Vector2(20,24), Vector2(-10,24)], "374151")
+            for k in 4: bike.draw_line(Vector2(-6,k*6-2), Vector2(18,k*6-4), Color("9ca3af"), 2)
+            bike.draw_polyline(PackedVector2Array([Vector2(22,4), Vector2(30,22), Vector2(-4,28), Vector2(-52,-2)]), Color("a8a29e"), 7)
+            bike.draw_line(Vector2(-52,-2), Vector2(-80,-12), Color("52525b"), 13)
+            poly(bike, [Vector2(-90,-30), Vector2(-44,-26), Vector2(-10,-18), Vector2(-24,2), Vector2(-52,-14)], col)
+            poly(bike, [Vector2(-10,-20), Vector2(14,-36), Vector2(34,-30), Vector2(44,-6), Vector2(14,6), Vector2(-20,0)], col)
+            poly(bike, [Vector2(14,-20), Vector2(40,-8), Vector2(14,4)], dark)
+            poly(bike, [Vector2(46,-4), Vector2(62,-8), Vector2(96,6), Vector2(62,2)], col)
+            poly(bike, [Vector2(-56,-33), Vector2(8,-37), Vector2(6,-28), Vector2(-44,-25)], "111827")
+            poly(bike, [Vector2(32,-40), Vector2(48,-32), Vector2(44,-14), Vector2(32,-20)], "f9fafb")
+            bike.draw_line(Vector2(36,-34), Vector2(26,-48), Color("111111"), 5)
+            bike.draw_string(ThemeDB.fallback_font, Vector2(-44,-11), str([250,125,450,99][s.bike]), HORIZONTAL_ALIGNMENT_LEFT, -1, 15)
+            bike.draw_polyline(PackedVector2Array([Vector2(-22,-36), Vector2(14,-30), Vector2(8,10)]), Color("1f2937"), 15)
+            poly(bike, [Vector2(0,6), Vector2(14,6), Vector2(26,20), Vector2(0,20)], "f9fafb")
+            poly(bike, [Vector2(-34,-40), Vector2(-14,-76), Vector2(8,-68), Vector2(-8,-34)], col)
+            bike.draw_line(Vector2(-12,-62), Vector2(-28,-40), Color.WHITE, 4)
+            bike.draw_polyline(PackedVector2Array([Vector2(-4,-66), Vector2(8,-46), Vector2(27,-48)]), Color("f3f4f6"), 10)
+            bike.draw_circle(Vector2(4,-90), 19, Color(col))
+            poly(bike, [Vector2(8,-108), Vector2(34,-100), Vector2(20,-94)], dark)
+            poly(bike, [Vector2(8,-96), Vector2(24,-92), Vector2(22,-82), Vector2(8,-84)], "22d3ee")
+            poly(bike, [Vector2(8,-80), Vector2(27,-80), Vector2(20,-70), Vector2(6,-72)], "f9fafb")
+            if run and Input.is_action_pressed("nitro") and nitro > 0:
+              var L = randf_range(50,90)
+              poly(bike, [Vector2(-80,-20), Vector2(-80-L,-12), Vector2(-80,-4)], "38bdf8")
+              poly(bike, [Vector2(-80,-16), Vector2(-80-L*0.5,-12), Vector2(-80,-8)], "ffffff")
+
+          func draw_hud(g):
+            var bars = [["FUEL",fuel,"facc15"],["HP",hp,"f43f5e"],["N2O",nitro,"22d3ee"]]
+            for i in 3:
+              var p = Vector2(20, 16+i*30)
+              g.draw_rect(Rect2(p, Vector2(268,24)), Color(0,0,0,0.55))
+              g.draw_rect(Rect2(p+Vector2(4,4), Vector2(2.6*max(0.0,bars[i][1]),16)), Color(bars[i][2]))
+              g.draw_string(ThemeDB.fallback_font, p+Vector2(276,20), bars[i][0], HORIZONTAL_ALIGNMENT_LEFT, -1, 22)
 
           func button(parent, text, fn):
             var b = Button.new(); b.text = text; b.custom_minimum_size = Vector2(0,70)
-            b.add_theme_font_size_override("font_size",26); b.pressed.connect(fn); parent.add_child(b)
+            b.add_theme_font_size_override("font_size",26)
+            for st in [["normal","7c3aed"],["hover","9333ea"],["pressed","db2777"]]:
+              var sb = StyleBoxFlat.new(); sb.bg_color = Color(st[1]); sb.border_color = Color("facc15")
+              sb.set_border_width_all(3); sb.set_corner_radius_all(18); sb.set_content_margin_all(14); sb.shadow_size = 6
+              b.add_theme_stylebox_override(st[0], sb)
+            b.pressed.connect(fn); parent.add_child(b)
 
           func row():
             var h = HBoxContainer.new(); box.add_child(h); return h
@@ -304,7 +406,8 @@ jobs:
           func show_menu(msg):
             hud.visible = false; menu.visible = true
             for n in box.get_children(): n.queue_free()
-            var l = Label.new(); l.add_theme_font_size_override("font_size",30)
+            var l = Label.new(); l.add_theme_font_size_override("font_size",34); l.add_theme_color_override("font_color", Color("fde047"))
+            l.add_theme_color_override("font_outline_color", Color("3b0764")); l.add_theme_constant_override("outline_size",12)
             l.text = "DIRT RUSH   %s\nCoins %d   Best %d m\nGAS/BRAKE ride, LEAN balance, N2O turbo, red can = fuel.\nLand on both wheels and protect your head." % [msg, s.coins, s.best]
             box.add_child(l)
             button(row(), "RIDE", start)
@@ -369,7 +472,7 @@ jobs:
           for a in arm32 arm64; do
             godot --headless --path game --export-release $a $PWD/out/DirtRush-$a.apk 2>&1 | tee -a import.log
           done
-          ! grep -E "SCRIPT ERROR|Parse Error" import.log
+          if grep -E "SCRIPT ERROR|Parse Error" import.log; then exit 1; fi
           ls -lh out && test -f out/DirtRush-arm32.apk && test -f out/DirtRush-arm64.apk
 
       - uses: actions/upload-artifact@v4
