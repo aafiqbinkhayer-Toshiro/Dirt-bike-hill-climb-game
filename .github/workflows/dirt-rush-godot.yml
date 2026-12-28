@@ -122,7 +122,7 @@ jobs:
           const BIKES = [["Honda CRF250R",0,850.0,900.0,"e3262f","250"],["Yamaha YZ250F",800,940.0,1000.0,"1d6fe0","125"],["KTM 450 SX-F",2500,1060.0,1100.0,"ff7a00","450"],["Kawasaki KX450",5000,1160.0,1220.0,"43b929","KX"]]
           const UP = ["Engine","Fuel tank","Balance"]
           const ACTS = ["gas","brake","left","right","nitro"]
-          var s = {"coins":0,"own":[0],"bike":0,"up":[0,0,0],"best":0,"sfx":true,"amb":true,"vib":true,"voice":true,"res":0.4}
+          var s = {"coins":0,"own":[0],"bike":0,"up":[0,0,0],"best":0,"sfx":true,"amb":true,"vib":true,"voice":true,"res":0.6}
           var bike: RigidBody2D
           var cam = Camera2D.new()
           var hud = CanvasLayer.new()
@@ -143,6 +143,8 @@ jobs:
           var next_fuel = 4000.0
           var next_coin = 900.0
           var slow = 0.0
+          var rider; var cache = {}
+          var susp = [0.0, 0.0]
 
           func _ready():
             var c = ConfigFile.new()
@@ -160,10 +162,11 @@ jobs:
             apply_res(); show_menu("")
 
           func bake(w, h, shapes):
+            w *= 2; h *= 2
             var img = Image.create(w,h,false,Image.FORMAT_RGBA8)
             for y in h:
               for x in w:
-                var p = Vector2(x+0.5, y+0.5)
+                var p = Vector2(x+0.5, y+0.5)/2.0
                 for q in shapes:
                   var hit = false
                   if q[0] == "p": hit = Geometry2D.is_point_in_polygon(p, PackedVector2Array(q[2]))
@@ -180,21 +183,23 @@ jobs:
           func V(x, y): return Vector2(x+28, y+30)
 
           func make_body():
+            if cache.has(s.bike):
+              body = cache[s.bike][0]; rider = cache[s.bike][1]; return
             var B = BIKES[s.bike]
             var col = B[4]
             var dk = Color(col).darkened(0.45).to_html(false)
             body = bake(56,44,[
-              ["l","9ca3af",V(-16,8),V(-2,3),1.3], ["l","e5e7eb",V(16,8),V(9,-9),1.0], ["l","d9a20b",V(13,1),V(9,-9),1.6],
               ["p","4b5563",[V(-5,-1),V(6,-2),V(5,6),V(-3,6)]], ["l","9ca3af",V(-1,1),V(5,0),0.5], ["l","9ca3af",V(-1,3),V(4,3),0.5],
               ["l","a8a29e",V(5,3),V(-12,-1),1.0], ["l","57534e",V(-12,-1),V(-20,-3),1.8],
               ["p",col,[V(-23,-8),V(-9,-7),V(-2,-4),V(-7,1),V(-13,-3)]],
               ["p",col,[V(-3,-5),V(4,-9),V(9,-8),V(11,-1),V(4,2),V(-5,0)]], ["p",dk,[V(2,-4),V(10,-2),V(3,1)]],
               ["p",col,[V(11,-2),V(17,-2),V(24,2),V(15,0)]], ["l","111827",V(-14,-8),V(1,-9),1.4],
-              ["p","f8fafc",[V(8,-10),V(13,-8),V(11,-3),V(8,-5)]], ["l","111111",V(9,-9),V(6,-12),0.8],
-              ["l","1f2937",V(-5,-10),V(3,-7),2.2], ["l","1f2937",V(3,-7),V(2,2),1.8], ["p","f8fafc",[V(0,1),V(4,1),V(7,5),V(0,5)]],
+              ["p","f8fafc",[V(8,-10),V(13,-8),V(11,-3),V(8,-5)]], ["l","111111",V(9,-9),V(6,-12),0.8]])
+            rider = bake(56,44,[["l","1f2937",V(-5,-10),V(3,-7),2.2], ["l","1f2937",V(3,-7),V(2,2),1.8], ["p","f8fafc",[V(0,1),V(4,1),V(7,5),V(0,5)]],
               ["p",col,[V(-9,-10),V(-4,-19),V(3,-17),V(-2,-8)]], ["l","ffffff",V(-3,-16),V(-7,-10),0.7],
               ["l","e5e7eb",V(-1,-16),V(2,-12),1.3], ["l","e5e7eb",V(2,-12),V(7,-12),1.2],
               ["c",col,V(1,-22),5.0], ["p",dk,[V(2,-27),V(9,-25),V(5,-23)]], ["p","22d3ee",[V(2,-24),V(6,-23),V(6,-21),V(2,-21)]], ["p","f8fafc",[V(2,-20),V(7,-20),V(5,-17),V(1,-18)]]])
+            cache[s.bike] = [body, rider]
 
           func make_art():
             make_body()
@@ -203,11 +208,11 @@ jobs:
             wheel = bake(18,18,w)
             boulder = bake(32,20,[["p","6b6b70",[Vector2(2,19),Vector2(5,9),Vector2(13,3),Vector2(22,5),Vector2(30,19)]],["p","9a9aa0",[Vector2(7,10),Vector2(13,4),Vector2(20,6),Vector2(14,11)]],["p","45454a",[Vector2(17,12),Vector2(23,7),Vector2(29,18),Vector2(19,18)]]])
             var n = FastNoiseLite.new()
-            n.noise_type = FastNoiseLite.TYPE_CELLULAR; n.frequency = 0.09; n.cellular_return_type = FastNoiseLite.RETURN_DISTANCE2_SUB
-            var src = n.get_seamless_image(64,64)
-            var img = Image.create(64,64,false,Image.FORMAT_RGBA8)
-            for y in 64:
-              for x in 64:
+            n.noise_type = FastNoiseLite.TYPE_CELLULAR; n.frequency = 0.045; n.cellular_return_type = FastNoiseLite.RETURN_DISTANCE2_SUB
+            var src = n.get_seamless_image(128,128)
+            var img = Image.create(128,128,false,Image.FORMAT_RGBA8)
+            for y in 128:
+              for x in 128:
                 var v = src.get_pixel(x,y).r
                 var g = 0.07 if v < 0.16 else 0.22 + floor(v*4.0)*0.12 + randf()*0.09
                 img.set_pixel(x,y,Color(g,g,g*1.04))
@@ -248,7 +253,12 @@ jobs:
 
           func say(t):
             var v = DisplayServer.tts_get_voices_for_language("en")
-            if s.voice and v.size() > 0: DisplayServer.tts_speak(t, v[0], 100)
+            if not s.voice or v.is_empty(): return
+            var pick = v[0]
+            for id in v:
+              for m in ["-iom-","-tpd-","-iol-","-rjs-","#male"]:
+                if m in id: pick = id
+            DisplayServer.tts_speak(t, pick, 100, 0.6, 1.1, 0, true)
 
           func save():
             var c = ConfigFile.new(); c.set_value("s","d",s); c.save("user://s.cfg")
@@ -259,18 +269,29 @@ jobs:
 
           func ground(x):
             var k = clamp((x-400.0)/1200.0, 0.0, 1.0) * min(1.2, 0.7 + x/60000.0)
-            return 500.0 - k*(260.0*noise.get_noise_1d(x*0.0008) + 90.0*noise.get_noise_1d(x*0.0035+90.0) + 9.0*noise.get_noise_1d(x*0.025+400.0))
+            return 500.0 - k*(210.0*noise.get_noise_1d(x*0.0008) + 55.0*noise.get_noise_1d(x*0.0030+90.0) + 2.5*noise.get_noise_1d(x*0.018+400.0))
 
-          func touch(text, action, at):
-            var b = ColorRect.new()
-            b.size = Vector2(150,120)
-            b.color = Color({"gas":"22c55e","brake":"ef4444","nitro":"06b6d4"}.get(action,"f59e0b"), 0.5)
-            b.mouse_filter = Control.MOUSE_FILTER_IGNORE
-            b.set_meta("action", action)
+          func touch(_text, action, at):
+            var b = Control.new()
+            b.size = Vector2(140,140); b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+            b.set_meta("action", action); b.set_meta("down", false)
             var v = get_viewport().get_visible_rect().size
-            b.position = Vector2(at.x if at.x >= 0 else v.x+at.x, v.y+at.y)
-            var l = Label.new(); l.text = text; l.position = Vector2(22,35); l.add_theme_font_size_override("font_size",40)
-            b.add_child(l); hud.add_child(b)
+            b.position = Vector2(at.x if at.x >= 0 else v.x+at.x, v.y+at.y-20)
+            b.draw.connect(draw_button.bind(b)); hud.add_child(b)
+
+          func draw_button(b):
+            var a = b.get_meta("action")
+            var col = Color({"gas":"22c55e","brake":"ef4444","nitro":"06b6d4"}.get(a,"f59e0b"))
+            var c = Vector2(70,70)
+            b.draw_circle(c, 68, Color(0,0,0,0.55))
+            b.draw_circle(c, 60, Color(col, 0.95 if b.get_meta("down") else 0.45))
+            b.draw_arc(c, 60, 0, TAU, 40, Color.WHITE, 4)
+            if a == "left" or a == "right":
+              var d = -1 if a == "left" else 1
+              poly(b, [c+Vector2(30*d,0), c+Vector2(-18*d,-30), c+Vector2(-18*d,30)], "ffffff")
+            elif a == "gas": poly(b, [c+Vector2(0,-34), c+Vector2(30,20), c+Vector2(-30,20)], "ffffff")
+            elif a == "brake": b.draw_rect(Rect2(c-Vector2(24,24), Vector2(48,48)), Color.WHITE)
+            else: poly(b, [c+Vector2(8,-36), c+Vector2(-20,8), c+Vector2(-2,8), c+Vector2(-10,36), c+Vector2(22,-8), c+Vector2(3,-8)], "ffffff")
 
           func _input(e):
             if e is InputEventScreenTouch:
@@ -280,13 +301,13 @@ jobs:
             else: return
             if not run: return
             for n in hud.get_children():
-              if n is ColorRect:
+              if n.has_meta("action"):
                 var down = false
                 for p in fingers.values():
                   if n.get_global_rect().has_point(p): down = true
                 if down: Input.action_press(n.get_meta("action"))
                 else: Input.action_release(n.get_meta("action"))
-                n.color.a = 0.85 if down else 0.5
+                n.set_meta("down", down); n.queue_redraw()
 
           func particles(at, amount, life, speed, size, col):
             var p = CPUParticles2D.new()
@@ -310,7 +331,7 @@ jobs:
             noise.seed = randi(); make_body()
             bike = RigidBody2D.new()
             bike.mass = 1.0; bike.inertia = 5600.0; bike.can_sleep = false; bike.position = Vector2(160,430)
-            bike.draw.connect(draw_bike); add_child(bike)
+            bike.draw.connect(draw_bike.bind(bike)); add_child(bike)
             dust = particles(Vector2(-64,58), 30, 0.5, 220.0, 12.0, "a8a29e")
             smoke = particles(Vector2(-80,-12), 24, 0.9, 110.0, 16.0, "d6d3d1")
             fire = particles(Vector2(-82,-12), 50, 0.25, 500.0, 18.0, "ffb703")
@@ -331,7 +352,7 @@ jobs:
             show_menu("%s  %d m  +%d coins" % [why, m, got])
 
           func crash():
-            sfx("hit"); buzz(400); say("Aaaargh! Ouch, my back!")
+            sfx("hit"); buzz(400); say(["Arrgh! My back, bro!","Oof! That one hurt, man!","Aargh! I wrecked it!"].pick_random())
             stop("CRASHED!")
 
           func _physics_process(dt):
@@ -346,6 +367,8 @@ jobs:
               var t = Vector2(1, (ground(w.x+6)-ground(w.x-6))/12.0).normalized()
               var n = Vector2(t.y, -t.x)
               var pen = (w.y+30-ground(w.x))*t.x
+              var k = 0 if side < 0 else 1
+              susp[k] = lerp(susp[k], clamp(pen+2.0, -6.0, 22.0) if pen > 0 else -6.0, min(1.0, dt*25.0))
               if pen <= 0: continue
               on = true
               var r = w + Vector2(0,30) - bike.global_position
@@ -370,7 +393,7 @@ jobs:
             dust.emitting = on and fast
             smoke.emitting = fuel > 0
             fire.emitting = boost
-            fuel = max(0.0, fuel - dt*((2.6 if gas else 0.7)*(1.0-s.up[1]*0.08) + (2.0 if boost else 0.0)))
+            fuel = max(0.0, fuel - dt*((2.0 if gas else 0.5)*(1.0-s.up[1]*0.08) + (2.0 if boost else 0.0)))
             nitro = clamp(nitro + dt*(-30.0 if boost else 5.0), 0.0, 100.0)
             engine.pitch_scale = 0.8 + abs(bike.linear_velocity.x)/600.0 + (0.3 if gas else 0.0)
             warn -= dt
@@ -380,7 +403,7 @@ jobs:
             var x = bike.position.x
             while next_fuel < x+2500:
               items.append([Vector2(next_fuel, ground(next_fuel)-56), true])
-              next_fuel += 4400 + min(3200.0, next_fuel/25.0) + randf()*1200
+              next_fuel += 2600 + min(1800.0, next_fuel/40.0) + randf()*600
             while next_coin < x+2500:
               for i in randi_range(3,7):
                 var cx = next_coin + i*64
@@ -401,8 +424,8 @@ jobs:
             cam.position = bike.global_position + Vector2(v.x*0.22 + bike.linear_velocity.x*0.08, -60)
             cam.force_update_scroll()
             slow = slow + _dt if run and Engine.get_frames_per_second() < 55 else 0.0
-            if slow > 3.0 and s.res > 0.34:
-              s.res = 0.33; apply_res(); slow = 0.0
+            if slow > 3.0 and s.res > 0.6:
+              s.res = 0.6; apply_res(); slow = 0.0
             info.text = "%d m   $ %d   %d fps%s" % [bike.position.x/80, got, Engine.get_frames_per_second(), "   LOW FUEL!" if fuel < 25 else ""]
             queue_redraw(); bike.queue_redraw()
             for n in hud.get_children():
@@ -446,12 +469,37 @@ jobs:
                 draw_rect(Rect2(c-Vector2(wd,20), Vector2(wd*2,40)), Color("a16207"))
                 draw_rect(Rect2(c-Vector2(wd*0.6,14), Vector2(wd*1.2,28)), Color("fde047"))
 
-          func draw_bike():
-            bike.draw_texture_rect(body, Rect2(-112,-120,224,176), false)
-            for wx in [-64.0, 64.0]:
-              bike.draw_set_transform(Vector2(wx,32), spin)
-              bike.draw_texture_rect(wheel, Rect2(-34,-34,68,68), false)
-            bike.draw_set_transform(Vector2.ZERO)
+          func spring(ci, a, b):
+            var side = (b-a).orthogonal().normalized()*9
+            var pts = PackedVector2Array([a])
+            for i in range(1,10): pts.append(a.lerp(b, i/10.0) + side*(1 if i%2 else -1))
+            pts.append(b)
+            ci.draw_line(a, b, Color("52525b"), 6)
+            ci.draw_polyline(pts, Color("facc15"), 4)
+
+          func draw_bike(ci):
+            var rear = Vector2(-64, 32-susp[0])
+            var front = Vector2(64, 32-susp[1])
+            var head = Vector2(36,-34)
+            ci.draw_line(Vector2(-8,10), rear, Color("0b0b0b"), 13)
+            ci.draw_line(Vector2(-8,10), rear, Color("a1a1aa"), 8)
+            ci.draw_line(Vector2(4,20), rear+Vector2(0,8), Color("3f3f46"), 3)
+            spring(ci, Vector2(-30,-16), Vector2(-8,10).lerp(rear, 0.55))
+            var mid = head.lerp(front, 0.5)
+            ci.draw_line(head, front, Color("0b0b0b"), 12)
+            ci.draw_line(mid, front, Color("e5e7eb"), 6)
+            ci.draw_line(head, mid, Color("d9a20b"), 10)
+            ci.draw_texture_rect(body, Rect2(-112,-120,224,176), false)
+            var lean = Input.get_axis("left","right") if run else 0.0
+            var bob = Vector2(lean*7.0, (susp[0]+susp[1])*0.25 - 2.0)
+            ci.draw_texture_rect(rider, Rect2(Vector2(-112,-120)+bob, Vector2(224,176)), false)
+            for c in [rear, front]:
+              ci.draw_set_transform(c, spin)
+              ci.draw_texture_rect(wheel, Rect2(-34,-34,68,68), false)
+              ci.draw_set_transform(Vector2.ZERO)
+            if run and Input.is_action_pressed("nitro") and nitro > 0:
+              var L = randf_range(50,90)
+              poly(ci, [Vector2(-80,-20), Vector2(-80-L,-12), Vector2(-80,-4)], "38bdf8")
 
           func draw_hud(g):
             var bars = [["FUEL",fuel,"facc15"],["N2O",nitro,"22d3ee"]]
@@ -467,7 +515,7 @@ jobs:
             b.add_theme_font_size_override("font_size",28)
             for st in [["normal",color],["hover",color],["pressed","f59e0b"]]:
               var sb = StyleBoxFlat.new(); sb.bg_color = Color(st[1]); sb.border_color = Color("0b0b0b")
-              sb.set_border_width_all(5); sb.border_width_bottom = 12; sb.set_content_margin_all(14)
+              sb.set_border_width_all(3); sb.border_width_bottom = 8; sb.set_corner_radius_all(14); sb.set_content_margin_all(16)
               b.add_theme_stylebox_override(st[0], sb)
             b.pressed.connect(fn); parent.add_child(b)
 
@@ -484,11 +532,12 @@ jobs:
             for n in menu.get_children(): n.queue_free()
             make_body()
             var bg = ColorRect.new(); bg.color = Color(0.08,0.07,0.11,0.92); bg.set_anchors_preset(Control.PRESET_FULL_RECT); menu.add_child(bg)
-            var pic = TextureRect.new(); pic.texture = body; pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-            pic.position = Vector2(850,30); pic.size = Vector2(336,264); menu.add_child(pic)
-            for dx in [-64.0, 64.0]:
-              var t = TextureRect.new(); t.texture = wheel; t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-              t.size = Vector2(102,102); t.position = pic.position + (Vector2(112,120)+Vector2(dx,32))*1.5 - t.size/2; menu.add_child(t)
+            var card = Panel.new(); card.position = Vector2(830,30); card.size = Vector2(410,280)
+            var cs = StyleBoxFlat.new(); cs.bg_color = Color("262338"); cs.border_color = Color("f59e0b"); cs.set_border_width_all(4); cs.set_corner_radius_all(22)
+            card.add_theme_stylebox_override("panel", cs); menu.add_child(card)
+            susp = [2.0, 2.0]
+            var pic = Control.new(); pic.position = Vector2(1035,205); pic.scale = Vector2(1.5,1.5)
+            pic.draw.connect(draw_bike.bind(pic)); menu.add_child(pic)
             var box = VBoxContainer.new(); box.position = Vector2(40,24); box.add_theme_constant_override("separation",16); menu.add_child(box)
             title(box, "DIRT RUSH", 76, "fbbf24")
             title(box, msg if msg != "" else "Rock trail. Keep your head off the ground.", 28, "ffffff")
@@ -515,8 +564,10 @@ jobs:
             for k in ["sfx","amb","vib","voice"]:
               button(h, "%s %s" % [k.to_upper(), "ON" if s[k] else "OFF"], func():
                 s[k] = not s[k]; save(); show_menu(msg))
-            button(h, "PIXEL %s" % ("FINE" if s.res >= 0.5 else ("MID" if s.res >= 0.4 else "CHUNKY")), func():
-              s.res = 0.4 if s.res >= 0.5 else (0.33 if s.res >= 0.4 else 0.5)
+            var names = {0.4:"RETRO", 0.6:"CLEAN", 0.8:"SHARP", 1.0:"ULTRA"}
+            button(h, "GFX %s" % names.get(s.res, "CLEAN"), func():
+              var order = [0.4, 0.6, 0.8, 1.0]
+              s.res = order[(order.find(s.res)+1) % 4]
               apply_res(); save(); show_menu(msg))
             button(row(box), "QUIT", func(): get_tree().quit(), "991b1b")
 
