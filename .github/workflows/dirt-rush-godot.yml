@@ -1,0 +1,379 @@
+name: Dirt Rush (Godot) APK
+on: [workflow_dispatch]
+env:
+  V: 4.3-stable
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+
+      - name: Install Godot and export templates
+        run: |
+          URL=https://github.com/godotengine/godot/releases/download/$V
+          wget -q $URL/Godot_v${V}_linux.x86_64.zip $URL/Godot_v${V}_export_templates.tpz
+          unzip -q Godot_v${V}_linux.x86_64.zip && sudo mv Godot_v${V}_linux.x86_64 /usr/local/bin/godot
+          T=$HOME/.local/share/godot/export_templates/4.3.stable
+          mkdir -p $T && unzip -q -j Godot_v${V}_export_templates.tpz -d $T
+
+      - name: Signing key and editor settings
+        run: |
+          keytool -genkeypair -keystore $HOME/k.jks -alias dirt -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname CN=Dirt
+          mkdir -p $HOME/.config/godot
+          cat > $HOME/.config/godot/editor_settings-4.3.tres <<EOF
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/debug_keystore = "$HOME/k.jks"
+          export/android/debug_keystore_user = "dirt"
+          export/android/debug_keystore_pass = "android"
+          EOF
+
+      - name: Generate project
+        run: |
+          mkdir -p game out && cd game
+          cat > project.godot <<'EOF'
+          config_version=5
+          [application]
+          config/name="Dirt Rush"
+          run/main_scene="res://main.tscn"
+          config/icon="res://icon.svg"
+          [audio]
+          general/text_to_speech=true
+          [display]
+          window/size/viewport_width=1280
+          window/size/viewport_height=720
+          window/stretch/mode="viewport"
+          window/stretch/aspect="expand"
+          window/handheld/orientation=4
+          [physics]
+          common/physics_ticks_per_second=120
+          common/physics_interpolation=true
+          [rendering]
+          renderer/rendering_method="gl_compatibility"
+          renderer/rendering_method.mobile="gl_compatibility"
+          textures/vram_compression/import_etc2_astc=true
+          EOF
+          echo '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect width="128" height="128" fill="#f4a259"/><path d="M0 128V96L128 48v80z" fill="#5a3420"/><circle cx="35" cy="80" r="16"/><circle cx="92" cy="58" r="16"/><path d="M35 80L58 55L85 45L92 58" stroke="#e3262f" stroke-width="11" fill="none"/></svg>' > icon.svg
+          printf '[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://main.gd" id="1"]\n[node name="Main" type="Node2D"]\nscript = ExtResource("1")\n' > main.tscn
+
+          cat > main.gd <<'EOF'
+          extends Node2D
+          const BIKES = [["Honda CRF250R",0,850.0,900.0,"e3262f"],["Yamaha YZ250F",800,950.0,1000.0,"1769d1"],["KTM 450 SX-F",2500,1080.0,1100.0,"ff7a00"],["Kawasaki KX450",5000,1180.0,1220.0,"3fae29"]]
+          const UP = ["Engine","Fuel tank","Armor gear"]
+          var s = {"coins":0,"own":[0],"bike":0,"up":[0,0,0],"best":0,"sfx":true,"amb":true,"vib":true,"voice":true,"res":0.75}
+          var bike: RigidBody2D
+          var cam = Camera2D.new()
+          var hud = CanvasLayer.new()
+          var menu = CanvasLayer.new()
+          var info = Label.new()
+          var box = VBoxContainer.new()
+          var dust: CPUParticles2D
+          var engine: AudioStreamPlayer
+          var wind: AudioStreamPlayer
+          var sounds = {}
+          var items = []
+          var run = false
+          var fuel = 100.0
+          var hp = 100.0
+          var nitro = 100.0
+          var got = 0
+          var air = 0.0
+          var warn = 0.0
+          var spin = 0.0
+          var fall = 0.0
+          var next_fuel = 4000.0
+          var next_coin = 900.0
+          var offs = 0.0
+
+          func _ready():
+            var c = ConfigFile.new()
+            if c.load("user://s.cfg") == OK: s.merge(c.get_value("s","d",{}), true)
+            for a in ["gas","brake","left","right","nitro"]: InputMap.add_action(a)
+            add_child(cam); add_child(hud); add_child(menu)
+            engine = player(wave(70.0,0.5,false), -14)
+            wind = player(wave(1.0,2.0,true), -24)
+            sounds = {"coin":player(wave(1300.0,0.08,false),-12),"fuel":player(wave(440.0,0.3,false),-8),"hit":player(wave(80.0,0.25,false),-4),"low":player(wave(880.0,0.2,false),-10)}
+            engine.stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+            wind.stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+            info.position = Vector2(20,12); info.add_theme_font_size_override("font_size",28); hud.add_child(info)
+            menu.add_child(box); box.position = Vector2(40,20)
+            get_window().size_changed.connect(layout)
+            apply_res(); show_menu("")
+
+          func wave(f, sec, noise):
+            var w = AudioStreamWAV.new()
+            var n = int(22050 * sec)
+            var d = PackedByteArray(); d.resize(n)
+            var last = 0.0
+            for i in n:
+              var v = fmod(i * f / 22050.0, 1.0) - 0.5
+              if noise:
+                last = lerp(last, randf() - 0.5, 0.08); v = last * 2.0
+              d.encode_s8(i, int(clamp(v,-0.5,0.5) * 180))
+            w.mix_rate = 22050; w.data = d; w.loop_end = n
+            return w
+
+          func player(stream, db):
+            var p = AudioStreamPlayer.new(); p.stream = stream; p.volume_db = db; add_child(p); return p
+
+          func sfx(n):
+            if s.sfx: sounds[n].play()
+
+          func buzz(ms):
+            if s.vib: Input.vibrate_handheld(ms)
+
+          func say(t):
+            var v = DisplayServer.tts_get_voices_for_language("en")
+            if s.voice and v.size() > 0: DisplayServer.tts_speak(t, v[0], 100)
+
+          func save():
+            var c = ConfigFile.new(); c.set_value("s","d",s); c.save("user://s.cfg")
+
+          func apply_res():
+            get_window().content_scale_size = Vector2i(Vector2(1280,720) * s.res)
+            get_window().content_scale_factor = s.res
+
+          func layout():
+            for n in hud.get_children():
+              if n is TouchScreenButton:
+                var p = n.get_meta("at")
+                var v = get_viewport().get_visible_rect().size
+                n.position = Vector2(p.x if p.x >= 0 else v.x + p.x, v.y + p.y)
+
+          func touch(text, action, at):
+            var b = TouchScreenButton.new()
+            var img = Image.create(150,120,false,Image.FORMAT_RGBA8); img.fill(Color(0,0,0,0.45))
+            b.texture_normal = ImageTexture.create_from_image(img)
+            b.action = action; b.set_meta("at", at)
+            var l = Label.new(); l.text = text; l.position = Vector2(25,35); l.add_theme_font_size_override("font_size",34)
+            b.add_child(l); hud.add_child(b)
+
+          func ground(x):
+            var k = clamp((x - 400.0) / 1400.0, 0.0, 1.0) * min(1.0, 0.55 + x / 80000.0)
+            return 500.0 + k * (180.0*sin(x*0.00205+offs) + 70.0*sin(x*0.0055+offs*3.0) + 10.0*sin(x*0.021))
+
+          func start():
+            if bike: bike.queue_free()
+            for n in hud.get_children():
+              if n != info: n.free()
+            touch("LEAN <","left",Vector2(20,-140)); touch("LEAN >","right",Vector2(190,-140))
+            touch("BRAKE","brake",Vector2(-340,-140)); touch("GAS","gas",Vector2(-170,-140))
+            touch("N2O","nitro",Vector2(-170,-280)); layout()
+            offs = randf() * 9.0
+            bike = RigidBody2D.new()
+            bike.mass = 1.0; bike.inertia = 5600.0; bike.can_sleep = false; bike.position = Vector2(160,440)
+            bike.draw.connect(draw_bike)
+            add_child(bike)
+            dust = CPUParticles2D.new()
+            dust.position = Vector2(-64,62); dust.local_coords = false; dust.amount = 40; dust.lifetime = 0.6
+            dust.direction = Vector2(-1,-0.5); dust.initial_velocity_min = 60.0; dust.initial_velocity_max = 180.0
+            dust.scale_amount_min = 5.0; dust.scale_amount_max = 14.0; dust.color = Color("b98a5a")
+            bike.add_child(dust)
+            fuel = 100.0; hp = 100.0; nitro = 100.0; got = 0; air = 0.0; fall = 0.0; items = []; next_fuel = 4000.0; next_coin = 900.0
+            menu.visible = false; hud.visible = true; run = true
+            cam.position = bike.position; cam.reset_physics_interpolation()
+            if s.amb: wind.play()
+            if s.sfx: engine.play()
+
+          func stop(why):
+            if not run: return
+            run = false; bike.set_deferred("freeze", true); engine.stop(); wind.stop()
+            for a in ["gas","brake","left","right","nitro"]: Input.action_release(a)
+            s.best = max(s.best, int(bike.position.x / 80)); save()
+            show_menu("%s: %d m, +%d coins" % [why, int(bike.position.x / 80), got])
+
+          func hurt(d):
+            hp -= d; sfx("hit"); buzz(150)
+            say("Ouch!" if hp > 0 else "Aaaargh!")
+            if hp <= 0: stop("Crashed")
+
+          func _physics_process(dt):
+            if not run: return
+            var B = BIKES[s.bike]
+            var gas = Input.is_action_pressed("gas") and fuel > 0
+            var boost = Input.is_action_pressed("nitro") and nitro > 0 and fuel > 0
+            var brake = Input.is_action_pressed("brake")
+            var on = false
+            for side in [-1.0, 1.0]:
+              var w = bike.to_global(Vector2(side*64, 32))
+              var t = Vector2(1, (ground(w.x+4) - ground(w.x-4)) / 8.0).normalized()
+              var n = Vector2(t.y, -t.x)
+              var pen = (w.y + 30 - ground(w.x)) * t.x
+              if pen <= 0: continue
+              on = true
+              var r = w + Vector2(0,30) - bike.global_position
+              var v = bike.linear_velocity + Vector2(-r.y, r.x) * bike.angular_velocity
+              var N = max(0.0, 140.0*pen - 14.0*v.dot(n) + max(0.0, pen-18.0)*900.0)
+              var T = -0.12 * v.dot(t)
+              if side < 0 and (gas or boost) and v.dot(t) < B[3] * (1.4 if boost else 1.0):
+                T += B[2] * (1.0 + s.up[0]*0.08) * (1.5 if boost else 1.0)
+              if brake: T -= clamp(v.dot(t)*4.0, -650.0, 650.0)
+              T = clamp(T, -N*2.5-300, N*2.5+300)
+              bike.apply_force(n*N + t*T, r)
+              if side < 0: spin += v.dot(t) * dt / 30.0
+            if on and air > 0.25 and fall > 650: hurt((fall-600) / (15.0 + s.up[2]*4))
+            if not run: return
+            air = 0.0 if on else air + dt
+            fall = bike.linear_velocity.y
+            var lean = Input.get_axis("left","right")
+            bike.apply_torque(lean * 9.0 * 5600.0 - bike.angular_velocity * (2.5 if on else 1.0) * 5600.0)
+            dust.emitting = on and (gas or boost or brake) and abs(bike.linear_velocity.x) > 80
+            var head = bike.to_global(Vector2(4,-92))
+            if head.y > ground(head.x):
+              hp = 0; hurt(1); return
+            fuel = max(0.0, fuel - dt * ((2.6 if gas else 0.7) * (1.0 - s.up[1]*0.08) + (2.0 if boost else 0.0)))
+            nitro = clamp(nitro + dt * (-30.0 if boost else 5.0), 0.0, 100.0)
+            engine.pitch_scale = 0.8 + abs(bike.linear_velocity.x)/600.0 + (0.3 if gas else 0.0)
+            warn -= dt
+            if fuel < 25 and warn < 0:
+              warn = 2.0; sfx("low"); buzz(80); say("Low fuel")
+            if fuel <= 0 and on and abs(bike.linear_velocity.x) < 15: stop("Out of fuel")
+            var x = bike.position.x
+            while next_fuel < x + 2500:
+              items.append([Vector2(next_fuel, ground(next_fuel)-56), true])
+              next_fuel += 4400 + min(3200.0, next_fuel/25.0) + randf()*1000
+            while next_coin < x + 2500:
+              for i in 5:
+                var cx = next_coin + i*68
+                items.append([Vector2(cx, ground(cx)-70-sin(i*0.78)*50), false])
+              next_coin += 1200 + randf()*1000
+            for it in items.duplicate():
+              if it[0].distance_to(bike.position) < 90:
+                if it[1]:
+                  fuel = 100.0; sfx("fuel")
+                else:
+                  got += 1; s.coins += 1; sfx("coin")
+                items.erase(it)
+              elif it[0].x < x - 1500: items.erase(it)
+
+          func _process(dt):
+            if not bike: return
+            var v = get_viewport().get_visible_rect().size
+            cam.position = bike.get_global_transform_interpolated().origin + Vector2(v.x*0.22 + bike.linear_velocity.x*0.1, -60)
+            info.text = "FUEL %d%%   HP %d   N2O %d   %d m   coins %d   %d fps%s" % [fuel, max(hp,0), nitro, bike.position.x/80, got, Engine.get_frames_per_second(), "   LOW FUEL!" if fuel < 25 else ""]
+            queue_redraw(); bike.queue_redraw()
+
+          func _draw():
+            var v = get_viewport().get_visible_rect().size
+            var o = cam.position - v/2
+            draw_rect(Rect2(o - v, v*3), Color("f4a259"))
+            draw_circle(o + Vector2(v.x*0.75, v.y*0.2), 60, Color("ffe08a"))
+            for layer in [[0.2,0.55,"a8577e"],[0.45,0.68,"6d3b5e"]]:
+              var far = PackedVector2Array()
+              for i in range(0, int(v.x)+80, 40):
+                far.append(o + Vector2(i, v.y*layer[1] + 70*sin((i+o.x*layer[0])*0.006)))
+              far.append(o + v + Vector2(80,200)); far.append(o + Vector2(0,v.y+200))
+              draw_colored_polygon(far, Color(layer[2]))
+            var top = PackedVector2Array()
+            var x = floor(o.x/20.0)*20.0
+            while x < o.x + v.x + 40:
+              top.append(Vector2(x, ground(x))); x += 20
+            for i in top.size()-1:
+              draw_colored_polygon(PackedVector2Array([top[i], top[i+1], Vector2(top[i+1].x, o.y+v.y+900), Vector2(top[i].x, o.y+v.y+900)]), Color("5a3420"))
+            draw_polyline(top, Color("d9903d"), 14)
+            for it in items:
+              if it[1]:
+                draw_rect(Rect2(it[0]-Vector2(22,28), Vector2(44,56)), Color("e53935"))
+                draw_string(ThemeDB.fallback_font, it[0]+Vector2(-18,8), "FUEL", HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
+              else:
+                draw_circle(it[0], 18, Color("ffd21f"))
+
+          func draw_bike():
+            var col = Color(BIKES[s.bike][4])
+            for x in [-64.0, 64.0]:
+              var c = Vector2(x,32)
+              bike.draw_circle(c, 30, Color("111111")); bike.draw_circle(c, 18, Color("aaaaaa"))
+              bike.draw_line(c - Vector2.from_angle(spin)*18, c + Vector2.from_angle(spin)*18, Color("222222"), 4)
+            bike.draw_line(Vector2(64,32), Vector2(38,-30), Color("cccccc"), 8)
+            bike.draw_polyline(PackedVector2Array([Vector2(-64,32),Vector2(-8,16),Vector2(30,10)]), Color("777777"), 10)
+            bike.draw_polyline(PackedVector2Array([Vector2(-56,-12),Vector2(-14,-4),Vector2(34,-14)]), col, 22)
+            bike.draw_polyline(PackedVector2Array([Vector2(-24,-26),Vector2(12,-12),Vector2(4,18)]), Color("263238"), 14)
+            bike.draw_polyline(PackedVector2Array([Vector2(-24,-32),Vector2(2,-66),Vector2(36,-32)]), Color("eeeeee"), 14)
+            bike.draw_circle(Vector2(8,-78), 18, col)
+
+          func button(parent, text, fn):
+            var b = Button.new(); b.text = text; b.custom_minimum_size = Vector2(0,70)
+            b.add_theme_font_size_override("font_size",26); b.pressed.connect(fn); parent.add_child(b)
+
+          func row():
+            var h = HBoxContainer.new(); box.add_child(h); return h
+
+          func show_menu(msg):
+            hud.visible = false; menu.visible = true
+            for n in box.get_children(): n.queue_free()
+            var l = Label.new(); l.add_theme_font_size_override("font_size",30)
+            l.text = "DIRT RUSH   %s\nCoins %d   Best %d m\nGAS/BRAKE ride, LEAN balance, N2O turbo, red can = fuel.\nLand on both wheels and protect your head." % [msg, s.coins, s.best]
+            box.add_child(l)
+            button(row(), "RIDE", start)
+            var h = row()
+            for i in BIKES.size():
+              var tag = " *" if s.bike == i else ("" if i in s.own else " (%d)" % BIKES[i][1])
+              button(h, BIKES[i][0] + tag, func():
+                if not i in s.own and s.coins >= BIKES[i][1]:
+                  s.coins -= BIKES[i][1]; s.own.append(i)
+                if i in s.own: s.bike = i
+                save(); show_menu(msg))
+            h = row()
+            for i in 3:
+              var cost = (s.up[i]+1)*150
+              button(h, "%s Lv%d (%s)" % [UP[i], s.up[i], str(cost) if s.up[i] < 5 else "MAX"], func():
+                if s.up[i] < 5 and s.coins >= cost:
+                  s.coins -= cost; s.up[i] += 1
+                save(); show_menu(msg))
+            h = row()
+            for k in ["sfx","amb","vib","voice"]:
+              button(h, "%s %s" % [k.to_upper(), "ON" if s[k] else "OFF"], func():
+                s[k] = not s[k]; save(); show_menu(msg))
+            button(h, "RES %d%%" % int(s.res*100), func():
+              s.res = 0.5 if s.res >= 1.0 else s.res + 0.25
+              apply_res(); save(); show_menu(msg))
+            button(row(), "END / QUIT GAME", func(): get_tree().quit())
+
+          func _unhandled_input(e):
+            if e.is_action_pressed("ui_cancel"): stop("Paused run ended")
+
+          func _notification(what):
+            if what == NOTIFICATION_WM_GO_BACK_REQUEST: stop("Run ended")
+          EOF
+
+          preset() {
+          cat <<EOF
+          [preset.$1]
+          name="$2"
+          platform="Android"
+          runnable=true
+          export_filter="all_resources"
+          [preset.$1.options]
+          architectures/armeabi-v7a=$3
+          architectures/arm64-v8a=$4
+          architectures/x86=false
+          architectures/x86_64=false
+          package/unique_name="com.aafiq.dirtrush"
+          package/signed=true
+          screen/immersive_mode=true
+          permissions/vibrate=true
+          EOF
+          }
+          { preset 0 arm32 true false; preset 1 arm64 false true; } > export_presets.cfg
+
+      - name: Export APKs
+        env:
+          GODOT_ANDROID_KEYSTORE_RELEASE_USER: dirt
+          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: android
+        run: |
+          export GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$HOME/k.jks
+          godot --headless --path game --import 2>&1 | tee import.log
+          for a in arm32 arm64; do
+            godot --headless --path game --export-release $a $PWD/out/DirtRush-$a.apk 2>&1 | tee -a import.log
+          done
+          ! grep -E "SCRIPT ERROR|Parse Error" import.log
+          ls -lh out && test -f out/DirtRush-arm32.apk && test -f out/DirtRush-arm64.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DirtRush-APKs
+          path: out/*.apk
+          compression-level: 9
